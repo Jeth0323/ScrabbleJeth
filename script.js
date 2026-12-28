@@ -49,6 +49,13 @@ function openHost(){
   }else if(c.pid)act(c.pid,m);
  }));
 }
+const needed=()=>Math.floor(S.players.length/2)+1;
+function finish(p){
+ S.over=true;let sum=0;
+ S.players.forEach(q=>{const v=q.rack.reduce((t,l)=>t+PTS[l],0);q.score-=v;sum+=v});
+ if(p&&!p.rack.length)p.score+=sum;
+}
+function arm(){S.end=Date.now()+(S.limit||0)*1000}
 function viewFor(id){
  return{code:S.code,log:(S.log||[]).slice(0,30),recent:S.recent||[],votes:S.votes||[],need:needed(),remain:S.on&&!S.over&&S.limit?Math.max(0,S.end-Date.now()):null,board:S.board,turn:S.turn,on:S.on,over:S.over,last:S.last,left:S.bag.length,
   players:S.players.map(p=>({id:p.id,name:p.name,score:p.score})),
