@@ -24,15 +24,20 @@ function startHost(saved){
  isHost=true;
  code=saved?saved.code:Math.random().toString(36).slice(2,7).toUpperCase();
  S=saved||{code,players:[{id:me,name:myName(),rack:[],score:0}],board:Array(225).fill(null),bag:[],turn:0,on:false,idle:0,last:'',limit:+$('limit').value,end:0};
- fetch('https://raw.githubusercontent.com/dolph/dictionary/master/enable1.txt')
-  .then(r=>{if(!r.ok)throw 0;return r.text()})
-  .then(t=>dict=new Set(t.toUpperCase().split(/\s+/)))
-  .catch(()=>say('Word list did not load, so words are not being checked.'));
+ sessionStorage.wcSession=JSON.stringify({host:true,code});
  if(saved)arm();
  setInterval(()=>{if(S.on&&!S.over&&S.limit&&Date.now()>S.end)act(S.players[S.turn].id,{type:'pass',timeout:true})},500);
+ openHost();
+ setInterval(()=>{for(const id in conns)if(conns[id].open)conns[id].send({ping:1})},3000);
+}
+function openHost(){
  const peer=new Peer(PRE+code);
  peer.on('open',broadcast);
- peer.on('error',()=>say('Connection problem. Reload to try again.'));
+ peer.on('disconnected',()=>{if(!peer.destroyed)peer.reconnect()});
+ peer.on('error',e=>{
+  say('Reconnecting the room…');
+  if(e.type==='unavailable-id'||peer.destroyed){peer.destroy();setTimeout(openHost,3000)}
+ });
  peer.on('connection',c=>c.on('data',m=>{
   if(m.type==='join'){
    let p=S.players.find(p=>p.id===m.id);
@@ -44,9 +49,8 @@ function startHost(saved){
   }else if(c.pid)act(c.pid,m);
  }));
 }
-function arm(){S.end=Date.now()+(S.limit||0)*1000}
 function viewFor(id){
- return{code:S.code,remain:S.on&&!S.over&&S.limit?Math.max(0,S.end-Date.now()):null,board:S.board,turn:S.turn,on:S.on,over:S.over,last:S.last,left:S.bag.length,
+ return{code:S.code,log:(S.log||[]).slice(0,30),recent:S.recent||[],votes:S.votes||[],need:needed(),remain:S.on&&!S.over&&S.limit?Math.max(0,S.end-Date.now()):null,board:S.board,turn:S.turn,on:S.on,over:S.over,last:S.last,left:S.bag.length,
   players:S.players.map(p=>({id:p.id,name:p.name,score:p.score})),
   rack:(S.players.find(p=>p.id===id)||{}).rack||[]};
 }
@@ -56,10 +60,28 @@ function broadcast(){
  show(viewFor(me));
 }
 function reply(id,text){id===me?say(text):conns[id].send({error:text})}
+const EMOJI=['👏','😂','😮','😭','🔥'];
 function act(id,m){
+ if(m.type==='react'){
+  const q=S.players.find(q=>q.id===id);if(!q||!EMOJI[m.n])return;
+  const text=q.name+' '+EMOJI[m.n];
+  for(const k in conns)if(conns[k].open)conns[k].send({react:text});
+  return toast(text);
+ }
  if(m.type==='start'&&id===me&&!S.on){
   for(const l in COUNT)for(let i=0;i<COUNT[l];i++)S.bag.push(l);
   shuffle(S.bag);S.players.forEach(draw);S.on=true;arm();return broadcast();
+ }
+ if(m.type==='again'&&id===me&&S.over){
+  Object.assign(S,{log:[],recent:[],board:Array(225).fill(null),bag:[],turn:0,on:false,over:false,idle:0,last:'',votes:[]});
+  S.players.forEach(q=>{q.rack=[];q.score=0});
+  return act(id,{type:'start'});
+ }
+ if(m.type==='vote'&&S.on&&!S.over){
+  const v=S.votes||(S.votes=[]),i=v.indexOf(id);
+  i<0?v.push(id):v.splice(i,1);
+  if(v.length>=needed()){S.last='The players voted to end the game.';finish()}
+  return broadcast();
  }
  const p=S.players[S.turn];
  if(!S.on||S.over||p.id!==id)return;
@@ -75,26 +97,25 @@ function act(id,m){
   if(r.error)return reply(id,r.error);
   if(!m.tiles.every(t=>take(t.blank?'?':t.l)))return;
   m.tiles.forEach(t=>S.board[t.i]={l:t.l,blank:t.blank});
+  S.recent=m.tiles.map(t=>t.i);
   p.rack=rack;draw(p);p.score+=r.total;S.idle=0;
   S.last=p.name+' played '+r.words.join(', ')+' for '+r.total+'.';
  }else return;
- if(!p.rack.length||S.idle>=6){
-  S.over=true;let sum=0;
-  S.players.forEach(q=>{const v=q.rack.reduce((s,l)=>s+PTS[l],0);q.score-=v;sum+=v});
-  if(!p.rack.length)p.score+=sum;
- }else{S.turn=(S.turn+1)%S.players.length;arm()}
+ (S.log||(S.log=[])).unshift(S.last);
+ if(!p.rack.length||S.idle>=6)finish(p);
+ else{S.turn=(S.turn+1)%S.players.length;arm()}
  broadcast();
 }
-function score(tiles){
- const fail=error=>({error}),b=[...S.board];
+function score(tiles,board=S.board){
+ const fail=error=>({error}),b=[...board];
  if(!tiles.length)return fail('Place some tiles first.');
  for(const t of tiles){if(b[t.i])return fail('That square is taken.');b[t.i]={l:t.l,blank:t.blank,new:true}}
  const rows=new Set(tiles.map(t=>t.i/15|0)),cols=new Set(tiles.map(t=>t.i%15));
  if(rows.size>1&&cols.size>1)return fail('Tiles must be in one row or column.');
  const ix=tiles.map(t=>t.i).sort((x,y)=>x-y),step=rows.size===1?1:15;
  for(let i=ix[0];i<=ix[ix.length-1];i+=step)if(!b[i])return fail('No gaps allowed in your word.');
- const near=i=>[i-15,i+15,i%15?i-1:-1,i%15<14?i+1:-1].some(n=>S.board[n]);
- if(S.board.every(x=>!x)){
+ const near=i=>[i-15,i+15,i%15?i-1:-1,i%15<14?i+1:-1].some(n=>board[n]);
+ if(board.every(x=>!x)){
   if(!ix.includes(112)||ix.length<2)return fail('The first word needs 2+ letters and must cover the centre.');
  }else if(!ix.some(near))return fail('Connect to a word on the board.');
  const seen=new Set,words=[];let total=0;
@@ -117,38 +138,67 @@ function score(tiles){
 }
 
 /* ---------- guest ---------- */
+let gpeer,heard=0,retry;
 function join(c){
- code=c;const peer=new Peer();say('Connecting…');
+ code=c;sessionStorage.wcSession=JSON.stringify({host:false,code});link();
+}
+function link(){
+ clearTimeout(retry);if(gpeer)gpeer.destroy();
+ heard=Date.now();say('Connecting…');
+ const peer=gpeer=new Peer();
  peer.on('open',()=>{
   conn=peer.connect(PRE+code);
   conn.on('open',()=>conn.send({type:'join',id:me,name:myName()}));
-  conn.on('data',m=>m.view?show(m.view):say(m.error));
-  conn.on('close',()=>say('Lost the host. Reload and join again.'));
+  conn.on('data',m=>{
+   if(peer!==gpeer)return;
+   heard=Date.now();
+   if(m.view){show(m.view);say(m.view.last)}else if(m.react)toast(m.react);else if(m.error)say(m.error);
+  });
+  conn.on('close',()=>again(peer));
  });
- peer.on('error',()=>say('Room not found. Check the code and that the host has the page open.'));
+ peer.on('error',()=>again(peer));
 }
-const send=m=>isHost?act(me,m):conn.send(m);
+function again(peer){
+ if(peer!==gpeer)return;
+ say('Reconnecting… Check the room code if this continues.');
+ clearTimeout(retry);retry=setTimeout(link,3000);
+}
+setInterval(()=>{if(!isHost&&gpeer&&Date.now()-heard>12000)link()},3000);
+const send=m=>isHost?act(me,m):conn&&conn.open?conn.send(m):say('Not connected yet.');
 
 /* ---------- screen ---------- */
 const myName=()=>$('name').value.trim()||'Player';
 function show(v){
  if(!view||view.last!==v.last||view.turn!==v.turn){placed=[];sel=null;say(v.last)}
+ const was=view;
+ if(v.on&&!v.over&&v.players[v.turn].id===me&&(!was||!was.on||was.over||was.players[was.turn].id!==me))alertTurn();
+ if(v.over&&(!was||!was.over))setTimeout(winner);
+ if(!v.over)$('win').hidden=true;
  view=v;deadline=v.remain===null?0:Date.now()+v.remain;tick();render();
 }
 const face=(l,blank)=>l==='?'?'':l+'<small>'+(blank?0:PTS[l])+'</small>';
 function el(cls,html,fn){const d=document.createElement('div');d.className=cls;d.innerHTML=html;d.onclick=fn;return d}
 function render(){
  const v=view,mine=v.on&&!v.over&&v.players[v.turn].id===me;
+ $('lobby').hidden=true;$('extra').hidden=false;
+ $('history').replaceChildren(...v.log.map(t=>Object.assign(document.createElement('li'),{textContent:t})));
+ const r=placed.length?score(placed,v.board):null;
+ $('preview').textContent=r?r.error||r.words.join(', ')+': '+r.total+' points':'';
  $('lobby').hidden=true;$('game').hidden=!v.on;
  const info=$('info');
  info.textContent='Room code: '+v.code;
  $('bar').hidden=!v.on;$('left').textContent=v.left+' tiles left';
  v.players.forEach((p,i)=>info.append(el('',''),Object.assign(el('',''),{textContent:(v.on&&!v.over&&i===v.turn?'▶ ':'')+p.name+': '+p.score})));
- if(v.over)info.append(el('','<b>Game over</b>'));
+ if(v.over){
+  info.append(el('','<b>Game over</b>'));
+  if(isHost){const b=document.createElement('button');b.textContent='Play again';b.onclick=()=>send({type:'again'});info.append(b)}
+ }
+ $('vote').disabled=!v.on||v.over;
+ $('vote').textContent=(v.votes.includes(me)?'Cancel my end vote':'Vote to end game')+' ('+v.votes.length+'/'+v.need+')';
  if(!v.on&&isHost){const b=document.createElement('button');b.textContent='Start game';b.disabled=v.players.length<2;b.onclick=()=>send({type:'start'});info.append(b)}
  $('board').replaceChildren(...v.board.map((x,i)=>{
   const n=placed.find(p=>p.i===i),t=x||n,bn=bonus(i);
-  const d=el('c '+(t?'f'+(n?' new':''):bn),t?face(t.l,t.blank):i===112?'★':bn,()=>tap(i));
+  const d=el('c '+(t?'f'+(n?' new':'')+(v.recent.includes(i)?' last':''):bn),t?face(t.l,t.blank):i===112?'★':bn,()=>tap(i));
   d.dataset.i=i;if(n)d.dataset.k=n.k;return d;
  }));
  const used=placed.map(p=>p.k);
@@ -170,6 +220,7 @@ $('recall').onclick=()=>{placed=[];sel=null;render()};
 $('shuffle').onclick=()=>{placed=[];sel=null;shuffle(view.rack);render()};
 $('swap').onclick=()=>sel===null?say('Select a tile to swap.'):send({type:'swap',tiles:[view.rack[sel]]});
 $('pass').onclick=()=>send({type:'pass'});
+$('vote').onclick=()=>send({type:'vote'});
 $('name').value=localStorage.wcName||'';
 const remember=()=>localStorage.wcName=$('name').value;
 $('host').onclick=()=>{
@@ -222,3 +273,43 @@ addEventListener('click',e=>{if(Date.now()-dragged<100)e.stopPropagation()},true
 
 /* tile logo */
 for(const c of 'WORD    CROSSING')document.querySelector('h1').append(el(c===' '?'':'logo',c.trim()));
+
+/* ---------- word list, alerts, reactions, winner ---------- */
+fetch('https://raw.githubusercontent.com/dolph/dictionary/master/enable1.txt')
+ .then(r=>{if(!r.ok)throw 0;return r.text()})
+ .then(t=>{dict=new Set(t.toUpperCase().split(/\s+/));if(view)render()})
+ .catch(()=>say('Word list did not load.'));
+let audio;
+addEventListener('pointerdown',()=>{audio=audio||new AudioContext();audio.resume()});
+function alertTurn(){
+ if(navigator.vibrate)navigator.vibrate([150,80,150]);
+ if(!audio)return;
+ const o=audio.createOscillator(),g=audio.createGain();
+ o.frequency.value=880;g.gain.value=.15;o.connect(g).connect(audio.destination);
+ o.start();o.stop(audio.currentTime+.25);
+}
+let hide;
+function toast(t){
+ $('toast').textContent=t;$('toast').hidden=false;
+ clearTimeout(hide);hide=setTimeout(()=>$('toast').hidden=true,2500);
+}
+function winner(){
+ const r=[...view.players].sort((a,b)=>b.score-a.score),top=r.filter(p=>p.score===r[0].score);
+ $('who').textContent=top.map(p=>p.name).join(' and ')+(top.length>1?' tie!':' wins!');
+ $('ranks').replaceChildren(...r.map(p=>Object.assign(document.createElement('li'),{textContent:p.name+': '+p.score})));
+ $('win').hidden=false;
+}
+EMOJI.forEach((e,n)=>{const b=document.createElement('button');b.textContent=e;b.onclick=()=>send({type:'react',n});$('emoji').append(b)});
+$('close').onclick=()=>$('win').hidden=true;
+$('leave').onclick=()=>{if(confirm('Leave this room?')){sessionStorage.removeItem('wcSession');location.reload()}};
+addEventListener('visibilitychange',()=>{if(!document.hidden&&!isHost&&gpeer&&Date.now()-heard>5000)link()});
+
+/* rejoin automatically after a reload */
+const last=JSON.parse(sessionStorage.wcSession||'null');
+if(last){
+ const saved=JSON.parse(localStorage.wcGame||'null');
+ $('lobby').hidden=true;$('extra').hidden=false;
+ if(!last.host)join(last.code);
+ else if(saved&&saved.code===last.code)startHost(saved);
+ else $('lobby').hidden=false;
+}

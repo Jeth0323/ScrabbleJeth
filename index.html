@@ -15,11 +15,19 @@
 <div id="info"></div>
 <div id="msg" role="status"></div>
 <div id="game" hidden>
- <div id="board"></div><div id="rack"></div>
+ <div id="board"></div><div id="preview"></div><div id="rack"></div>
  <div class="row" id="acts">
   <button id="play">Play word</button><button id="recall">Recall</button>
   <button id="shuffle">Shuffle</button><button id="swap">Swap selected</button><button id="pass">Pass</button>
+  <button id="vote">Vote to end game</button>
  </div>
 </div>
+<div id="extra" hidden>
+ <div class="row" id="emoji"></div>
+ <details><summary>Move history</summary><ol id="history" reversed></ol></details>
+ <button id="leave">Leave room</button>
+</div>
+<div id="win" hidden><div><h2 id="who"></h2><ol id="ranks"></ol><button id="close">Close</button></div></div>
+<div id="toast" hidden></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script src="script.js"></script></body></html>
