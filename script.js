@@ -23,11 +23,13 @@ const draw=p=>{while(p.rack.length<7&&S.bag.length)p.rack.push(S.bag.pop())};
 function startHost(saved){
  isHost=true;
  code=saved?saved.code:Math.random().toString(36).slice(2,7).toUpperCase();
- S=saved||{code,players:[{id:me,name:myName(),rack:[],score:0}],board:Array(225).fill(null),bag:[],turn:0,on:false,idle:0,last:''};
+ S=saved||{code,players:[{id:me,name:myName(),rack:[],score:0}],board:Array(225).fill(null),bag:[],turn:0,on:false,idle:0,last:'',limit:+$('limit').value,end:0};
  fetch('https://raw.githubusercontent.com/dolph/dictionary/master/enable1.txt')
   .then(r=>{if(!r.ok)throw 0;return r.text()})
   .then(t=>dict=new Set(t.toUpperCase().split(/\s+/)))
   .catch(()=>say('Word list did not load, so words are not being checked.'));
+ if(saved)arm();
+ setInterval(()=>{if(S.on&&!S.over&&S.limit&&Date.now()>S.end)act(S.players[S.turn].id,{type:'pass',timeout:true})},500);
  const peer=new Peer(PRE+code);
  peer.on('open',broadcast);
  peer.on('error',()=>say('Connection problem. Reload to try again.'));
@@ -42,8 +44,9 @@ function startHost(saved){
   }else if(c.pid)act(c.pid,m);
  }));
 }
+function arm(){S.end=Date.now()+(S.limit||0)*1000}
 function viewFor(id){
- return{code:S.code,board:S.board,turn:S.turn,on:S.on,over:S.over,last:S.last,left:S.bag.length,
+ return{code:S.code,remain:S.on&&!S.over&&S.limit?Math.max(0,S.end-Date.now()):null,board:S.board,turn:S.turn,on:S.on,over:S.over,last:S.last,left:S.bag.length,
   players:S.players.map(p=>({id:p.id,name:p.name,score:p.score})),
   rack:(S.players.find(p=>p.id===id)||{}).rack||[]};
 }
@@ -56,13 +59,13 @@ function reply(id,text){id===me?say(text):conns[id].send({error:text})}
 function act(id,m){
  if(m.type==='start'&&id===me&&!S.on){
   for(const l in COUNT)for(let i=0;i<COUNT[l];i++)S.bag.push(l);
-  shuffle(S.bag);S.players.forEach(draw);S.on=true;return broadcast();
+  shuffle(S.bag);S.players.forEach(draw);S.on=true;arm();return broadcast();
  }
  const p=S.players[S.turn];
  if(!S.on||S.over||p.id!==id)return;
  const rack=[...p.rack];
  const take=l=>{const i=rack.indexOf(l);if(i<0)return false;rack.splice(i,1);return true};
- if(m.type==='pass'){S.idle++;S.last=p.name+' passed.'}
+ if(m.type==='pass'){S.idle++;S.last=p.name+(m.timeout?' ran out of time.':' passed.')}
  else if(m.type==='swap'){
   if(S.bag.length<7)return reply(id,'Swapping needs at least 7 tiles in the bag.');
   if(!m.tiles.every(take))return;
@@ -79,7 +82,7 @@ function act(id,m){
   S.over=true;let sum=0;
   S.players.forEach(q=>{const v=q.rack.reduce((s,l)=>s+PTS[l],0);q.score-=v;sum+=v});
   if(!p.rack.length)p.score+=sum;
- }else S.turn=(S.turn+1)%S.players.length;
+ }else{S.turn=(S.turn+1)%S.players.length;arm()}
  broadcast();
 }
 function score(tiles){
@@ -130,7 +133,7 @@ const send=m=>isHost?act(me,m):conn.send(m);
 const myName=()=>$('name').value.trim()||'Player';
 function show(v){
  if(!view||view.last!==v.last||view.turn!==v.turn){placed=[];sel=null;say(v.last)}
- view=v;render();
+ view=v;deadline=v.remain===null?0:Date.now()+v.remain;tick();render();
 }
 const face=(l,blank)=>l==='?'?'':l+'<small>'+(blank?0:PTS[l])+'</small>';
 function el(cls,html,fn){const d=document.createElement('div');d.className=cls;d.innerHTML=html;d.onclick=fn;return d}
@@ -138,16 +141,18 @@ function render(){
  const v=view,mine=v.on&&!v.over&&v.players[v.turn].id===me;
  $('lobby').hidden=true;$('game').hidden=!v.on;
  const info=$('info');
- info.textContent='Room '+v.code+(v.on?', '+v.left+' tiles in bag':'');
+ info.textContent='Room code: '+v.code;
+ $('bar').hidden=!v.on;$('left').textContent=v.left+' tiles left';
  v.players.forEach((p,i)=>info.append(el('',''),Object.assign(el('',''),{textContent:(v.on&&!v.over&&i===v.turn?'▶ ':'')+p.name+': '+p.score})));
  if(v.over)info.append(el('','<b>Game over</b>'));
  if(!v.on&&isHost){const b=document.createElement('button');b.textContent='Start game';b.disabled=v.players.length<2;b.onclick=()=>send({type:'start'});info.append(b)}
  $('board').replaceChildren(...v.board.map((x,i)=>{
   const n=placed.find(p=>p.i===i),t=x||n,bn=bonus(i);
-  return el('c '+(t?'f'+(n?' new':''):bn),t?face(t.l,t.blank):i===112?'★':bn,()=>tap(i));
+  const d=el('c '+(t?'f'+(n?' new':''):bn),t?face(t.l,t.blank):i===112?'★':bn,()=>tap(i));
+  d.dataset.i=i;if(n)d.dataset.k=n.k;return d;
  }));
  const used=placed.map(p=>p.k);
- $('rack').replaceChildren(...v.rack.map((l,k)=>used.includes(k)?el('c',''):el('t'+(sel===k?' sel':''),face(l),()=>{sel=sel===k?null:k;render()})).map(d=>(d.classList.add('t'),d)));
+ $('rack').replaceChildren(...v.rack.map((l,k)=>used.includes(k)?el('c',''):el('t'+(sel===k?' sel':''),face(l),()=>{sel=sel===k?null:k;render()})).map((d,k)=>{d.classList.add('t');if(!used.includes(k))d.dataset.k=k;return d}));
  ['play','swap','pass'].forEach(id=>$(id).disabled=!mine);
 }
 function tap(i){
@@ -173,3 +178,47 @@ $('host').onclick=()=>{
  startHost(old&&!old.over&&old.on&&confirm('Resume your last game?')?old:null);
 };
 $('join').onclick=()=>{remember();join($('code').value.trim().toUpperCase())};
+
+/* ---------- timer ---------- */
+var deadline=0;
+function tick(){
+ const s=deadline?Math.max(0,Math.ceil((deadline-Date.now())/1000)):null;
+ $('clock').textContent=s===null?'':Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+ $('clock').className=s!==null&&s<=15?'low':'';
+}
+setInterval(tick,250);
+
+/* ---------- drag and drop (mouse and touch) ---------- */
+let drag=null,dragged=0;
+addEventListener('pointerdown',e=>{
+ const d=e.target.closest('[data-k]');
+ if(d)drag={k:+d.dataset.k,x:e.clientX,y:e.clientY,src:d,ghost:null};
+});
+addEventListener('pointermove',e=>{
+ if(!drag||(!drag.ghost&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<8))return;
+ if(!drag.ghost){
+  drag.ghost=document.createElement('div');drag.ghost.className='ghost';
+  drag.ghost.innerHTML=drag.src.innerHTML;document.body.append(drag.ghost);
+ }
+ drag.ghost.style.left=e.clientX+'px';drag.ghost.style.top=e.clientY+'px';
+});
+function drop(e){
+ const d=drag;drag=null;
+ if(!d||!d.ghost)return;
+ d.ghost.remove();dragged=Date.now();
+ if(e.type==='pointercancel')return;
+ const to=document.elementFromPoint(e.clientX,e.clientY);
+ if(!to)return;
+ const cell=to.closest('[data-i]'),n=placed.findIndex(p=>p.k===d.k);
+ if(cell){
+  const i=+cell.dataset.i;
+  if(view.board[i]||placed.some(p=>p.i===i))return;
+  if(n>=0)placed[n].i=i;else{sel=d.k;return tap(i)}
+ }else if(to.closest('#rack')&&n>=0)placed.splice(n,1);
+ sel=null;render();
+}
+addEventListener('pointerup',drop);addEventListener('pointercancel',drop);
+addEventListener('click',e=>{if(Date.now()-dragged<100)e.stopPropagation()},true);
+
+/* tile logo */
+for(const c of 'WORD    CROSSING')document.querySelector('h1').append(el(c===' '?'':'logo',c.trim()));
