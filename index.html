@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Word Crossing</title>
+<link rel="stylesheet" href="style.css"></head><body>
+<h1>Word Crossing</h1>
+<div id="lobby">
+ <div class="row"><input id="name" placeholder="Your name" maxlength="12"></div>
+ <div class="row"><button id="host">Create room</button></div>
+ <div class="row"><input id="code" placeholder="Room code" maxlength="5"><button id="join">Join room</button></div>
+</div>
+<div id="info"></div>
+<div id="msg" role="status"></div>
+<div id="game" hidden>
+ <div id="board"></div><div id="rack"></div>
+ <div class="row" id="acts">
+  <button id="play">Play word</button><button id="recall">Recall</button>
+  <button id="shuffle">Shuffle</button><button id="swap">Swap selected</button><button id="pass">Pass</button>
+ </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script src="script.js"></script></body></html>
